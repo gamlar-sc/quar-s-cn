@@ -1,276 +1,114 @@
-
-<!DOCTYPE html>
-<html>
+<!doctype html>
+<html lang="en">
 <head>
-  <base target="_top">
-  <script src="https://unpkg.com/html5-qrcode"></script>
-
-  <style>
-    * {
-      box-sizing: border-box;
-    }
-
-    body {
-      font-family: Arial, sans-serif;
-      background: #f3f4f6;
-      margin: 0;
-      padding: 20px;
-      text-align: center;
-    }
-
-    .container {
-      max-width: 600px;
-      margin: auto;
-    }
-
-    .header {
-      background: #827717;
-      color: white;
-      padding: 20px;
-      border-radius: 12px;
-      margin-bottom: 20px;
-    }
-
-    .header h2 {
-      margin: 0;
-    }
-
-    #reader {
-      background: white;
-      padding: 10px;
-      border-radius: 12px;
-      margin-bottom: 20px;
-    }
-
-    .student-card {
-      background: white;
-      padding: 25px;
-      border-radius: 12px;
-      box-shadow: 0 2px 8px #00000015;
-      min-height: 150px;
-    }
-
-    .student-name {
-      font-size: 30px;
-      font-weight: bold;
-      color: #333;
-      margin-bottom: 10px;
-    }
-
-    .student-section {
-      font-size: 22px;
-      color: #666;
-    }
-
-    .status {
-      margin-top: 15px;
-      font-weight: bold;
-      font-size: 17px;
-    }
-
-    .success {
-      color: #16803c;
-    }
-
-    .error {
-      color: #c62828;
-    }
-
-    .waiting {
-      color: #777;
-    }
-
-    .scan-info {
-      margin-top: 15px;
-      color: #777;
-      font-size: 13px;
-    }
-
-    button {
-      padding: 12px 22px;
-      border: none;
-      border-radius: 8px;
-      background: #827717;
-      color: white;
-      font-size: 16px;
-      cursor: pointer;
-      margin: 5px;
-    }
-
-    button:disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
-    }
-
-    @media (max-width: 480px) {
-      .student-name {
-        font-size: 24px;
-      }
-    }
-  </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QR scanner</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+<style>
+:root{color-scheme:light;--bg:#eef1f4;--card:#fff;--ink:#14222e;--mute:#5b6b78;--line:#c9d2da;--go:#0b6e4f;--warn:#a14b00}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#101820;--card:#1a2530;--ink:#e8eef3;--mute:#9badbb;--line:#334554;--go:#4fc99f;--warn:#ffab5e}}
+body{margin:0;padding:16px;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:520px;margin:auto}
+h1{font-size:1.4rem;margin:0 0 12px}
+#reader,details{background:var(--card);border:1px solid var(--line)!important;border-radius:8px;overflow:hidden}
+#reader button,#reader select,button,input{font:inherit;padding:10px 14px;margin:4px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink)}
+#reader a{color:var(--go)}
+details{padding:10px;margin:12px 0}
+input{box-sizing:border-box;width:calc(100% - 8px)}
+#status{font-weight:600;min-height:1.5em;color:var(--go)}
+#status.warn{color:var(--warn)}
+ul{list-style:none;padding:0}
+li{padding:10px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+small{display:block;color:var(--mute)}
+</style>
 </head>
-
 <body>
-
-<div class="container">
-
-  <div class="header">
-    <h2>IJPS Student QR Attendance</h2>
-    <p>Scan your student QR code</p>
-  </div>
-
-  <div id="reader"></div>
-
-  <div class="student-card">
-
-    <div id="studentName" class="student-name">
-      Waiting for scan...
-    </div>
-
-    <div id="studentSection" class="student-section">
-      Please scan a QR code
-    </div>
-
-    <div id="status" class="status waiting">
-      Scanner ready
-    </div>
-
-    <div id="scanInfo" class="scan-info"></div>
-
-  </div>
-
-  <button id="startButton" onclick="startScanner()">
-    Start Scanner
-  </button>
-
-  <button id="stopButton" onclick="stopScanner()" disabled>
-    Stop Scanner
-  </button>
-
-</div>
-
+<main>
+<h1>QR scanner</h1>
+<div id="reader"></div>
+<p id="status" role="status"></p>
+<details id="setup">
+  <summary>Google Sheet connection</summary>
+  <input id="url" placeholder="Web app URL ending in /exec">
+  <input id="key" type="password" placeholder="Secret key">
+  <button id="save">Save connection</button>
+</details>
+<button id="retry">Send unsaved scans</button>
+<ul id="list"></ul>
+</main>
 <script>
-  let scanner = null;
-  let scannerRunning = false;
-  let processing = false;
+const $ = id => document.getElementById(id);
+const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+let scans = load('scans', []), cfg = load('cfg', {}), last = '', lastAt = 0, busy = false;
 
-  // Prevent repeated reading of the same QR code
-  let lastCode = '';
-  let lastScanTime = 0;
+$('url').value = cfg.url || '';
+$('key').value = cfg.key || '';
+$('setup').open = !cfg.url;
 
-  const DUPLICATE_DELAY = 3000;
+function say(text, warn) { $('status').textContent = text; $('status').className = warn ? 'warn' : ''; }
 
-  function showStatus(message, type) {
-    const status = document.getElementById('status');
-    status.textContent = message;
-    status.className = 'status ' + type;
-  }
+function draw() {
+  $('list').replaceChildren(...scans.slice(0, 20).map(s => {
+    const li = document.createElement('li'), info = document.createElement('small');
+    li.textContent = s.code;
+    info.textContent = new Date(s.time).toLocaleString() + (s.sent ? ', saved to sheet' : ', not saved yet');
+    li.append(info);
+    return li;
+  }));
+}
 
-  function startScanner() {
-    if (scannerRunning) return;
-
-    scanner = new Html5Qrcode('reader');
-
-    Html5Qrcode.getCameras().then(cameras => {
-
-      if (!cameras || cameras.length === 0) {
-        showStatus('No camera detected.', 'error');
-        return;
-      }
-
-      // Prefer the rear camera on phones
-      let camera = cameras.find(c =>
-        /back|rear|environment/i.test(c.label)
-      );
-
-      camera = camera ? camera.id : cameras[0].id;
-
-      scanner.start(
-        camera,
-        {
-          fps: 10,
-          qrbox: { width: 250, height: 250 }
-        },
-        onScanSuccess
-      ).then(() => {
-        scannerRunning = true;
-        document.getElementById('startButton').disabled = true;
-        document.getElementById('stopButton').disabled = false;
-        showStatus('Scanner active. Ready to scan.', 'waiting');
-      });
-
-    }).catch(error => {
-      showStatus('Camera error: ' + error, 'error');
-    });
-  }
-
-  function onScanSuccess(decodedText) {
-    const code = String(decodedText).trim();
-    const now = Date.now();
-
-    if (!code || processing) return;
-
-    // Ignore the same code if scanned within 3 seconds
-    if (code === lastCode && now - lastScanTime < DUPLICATE_DELAY) {
-      return;
+async function send() {
+  if (busy) return;
+  if (!cfg.url) return say('Add your web app URL to save scans.', true);
+  busy = true;
+  try {
+    let s;
+    while ((s = [...scans].reverse().find(x => !x.sent))) {
+      say('Saving…');
+      const res = await fetch(cfg.url, { method: 'POST', body: JSON.stringify({ ...s, key: cfg.key }) });
+      const out = await res.json();
+      if (!out.ok) throw new Error(out.error);
+      s.sent = true;
+      store('scans', scans);
+      draw();
+      say('Saved to Google Sheet');
     }
-
-    lastCode = code;
-    lastScanTime = now;
-    processing = true;
-
-    showStatus('Checking student...', 'waiting');
-
-    google.script.run
-      .withSuccessHandler(function(result) {
-
-        if (!result.success) {
-          document.getElementById('studentName').textContent =
-            'Student Not Found';
-
-          document.getElementById('studentSection').textContent =
-            'Code: ' + code;
-
-          showStatus(result.message, 'error');
-          processing = false;
-          return;
-        }
-
-        document.getElementById('studentName').textContent =
-          result.name;
-
-        document.getElementById('studentSection').textContent =
-          result.section;
-
-        showStatus('✓ Scan successfully saved!', 'success');
-
-        document.getElementById('scanInfo').textContent =
-          'Code: ' + result.code +
-          ' | Scan ID: ' + result.scanId;
-
-        processing = false;
-      })
-      .withFailureHandler(function(error) {
-        showStatus('Error saving scan: ' + error.message, 'error');
-        processing = false;
-      })
-      .logScan(code, new Date().toISOString());
+  } catch (err) {
+    say('Not saved: ' + err.message + '. Check the connection, then send again.', true);
   }
+  busy = false;
+}
 
-  function stopScanner() {
-    if (!scanner || !scannerRunning) return;
+function onScan(code) {
+  const now = Date.now();
+  if (code === last && now - lastAt < 5000) { lastAt = now; return; }
+  last = code; lastAt = now;
+  scans.unshift({ id: now + '-' + Math.random().toString(36).slice(2), time: new Date().toISOString(), code, sent: false });
+  // keep every unsent scan, and trim old sent ones
+  scans = scans.filter((s, i) => i < 100 || !s.sent);
+  store('scans', scans);
+  navigator.vibrate?.(150);
+  draw();
+  send();
+}
 
-    scanner.stop().then(() => {
-      scannerRunning = false;
-      document.getElementById('startButton').disabled = false;
-      document.getElementById('stopButton').disabled = true;
-      showStatus('Scanner stopped.', 'waiting');
-    }).catch(error => {
-      showStatus('Unable to stop scanner: ' + error, 'error');
-    });
-  }
+$('save').onclick = () => {
+  cfg = { url: $('url').value.trim(), key: $('key').value };
+  store('cfg', cfg);
+  $('setup').open = false;
+  send();
+};
+$('retry').onclick = send;
+window.addEventListener('online', send);
 
+draw();
+if (window.Html5QrcodeScanner) {
+  new Html5QrcodeScanner('reader', { fps: 10, qrbox: { width: 240, height: 240 }, rememberLastUsedCamera: true, showTorchButtonIfSupported: true }).render(onScan);
+} else {
+  say('The scanner did not load. Check your internet and reload.', true);
+}
 </script>
-
 </body>
 </html>
