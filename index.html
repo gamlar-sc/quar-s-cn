@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Equipment QR scanner</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+<style>
+:root{color-scheme:light;--bg:#eef1f4;--card:#fff;--ink:#14222e;--mute:#5b6b78;--line:#c9d2da;--go:#0b6e4f;--warn:#a14b00}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#101820;--card:#1a2530;--ink:#e8eef3;--mute:#9badbb;--line:#334554;--go:#4fc99f;--warn:#ffab5e}}
+body{margin:0;padding:16px;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:520px;margin:auto}
+h1{font-size:1.4rem;margin:0 0 12px}
+#reader,details{background:var(--card);border:1px solid var(--line)!important;border-radius:8px;overflow:hidden}
+#reader button,#reader select,button,input{font:inherit;padding:10px 14px;margin:4px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink)}
+#reader a{color:var(--go)}
+details{padding:10px;margin:12px 0}
+input{box-sizing:border-box;width:calc(100% - 8px)}
+#status{font-weight:600;min-height:1.5em;color:var(--go)}
+#status.warn{color:var(--warn)}
+ul{list-style:none;padding:0}
+li{padding:10px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+small{display:block;color:var(--mute)}
+</style>
+</head>
+<body>
+<main>
+<h1>Equipment QR scanner</h1>
+<div id="reader"></div>
+<p id="status" role="status"></p>
+<details id="setup">
+  <summary>Google Sheet connection</summary>
+  <input id="url" placeholder="Web app URL ending in /exec">
+  <input id="key" type="password" placeholder="Secret key">
+  <button id="save">Save connection</button>
+</details>
+<button id="retry">Send unsaved scans</button>
+<ul id="list"></ul>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+let scans = load('scans', []), cfg = load('cfg', {}), last = '', lastAt = 0, busy = false;
+
+$('url').value = cfg.url || '';
+$('key').value = cfg.key || '';
+$('setup').open = !cfg.url;
+
+function say(text, warn) { $('status').textContent = text; $('status').className = warn ? 'warn' : ''; }
+
+function draw() {
+  $('list').replaceChildren(...scans.slice(0, 20).map(s => {
+    const li = document.createElement('li'), info = document.createElement('small');
+    li.textContent = s.code;
+    info.textContent = new Date(s.time).toLocaleString() + (s.sent ? ', saved to sheet' : ', not saved yet');
+    li.append(info);
+    return li;
+  }));
+}
+
+async function send() {
+  if (busy) return;
+  if (!cfg.url) return say('Add your web app URL to save scans.', true);
+  busy = true;
+  try {
+    let s;
+    while ((s = [...scans].reverse().find(x => !x.sent))) {
+      say('Saving…');
+      const res = await fetch(cfg.url, { method: 'POST', body: JSON.stringify({ ...s, key: cfg.key }) });
+      const out = await res.json();
+      if (!out.ok) throw new Error(out.error);
+      s.sent = true;
+      store('scans', scans);
+      draw();
+      say('Saved to Google Sheet');
+    }
+  } catch (err) {
+    say('Not saved: ' + err.message + '. Check the connection, then send again.', true);
+  }
+  busy = false;
+}
+
+function onScan(code) {
+  const now = Date.now();
+  if (code === last && now - lastAt < 5000) { lastAt = now; return; }
+  last = code; lastAt = now;
+  scans.unshift({ id: now + '-' + Math.random().toString(36).slice(2), time: new Date().toISOString(), code, sent: false });
+  // keep every unsent scan, and trim old sent ones
+  scans = scans.filter((s, i) => i < 100 || !s.sent);
+  store('scans', scans);
+  navigator.vibrate?.(150);
+  draw();
+  send();
+}
+
+$('save').onclick = () => {
+  cfg = { url: $('url').value.trim(), key: $('key').value };
+  store('cfg', cfg);
+  $('setup').open = false;
+  send();
+};
+$('retry').onclick = send;
+window.addEventListener('online', send);
+
+draw();
+if (window.Html5QrcodeScanner) {
+  new Html5QrcodeScanner('reader', { fps: 10, qrbox: { width: 240, height: 240 }, rememberLastUsedCamera: true, showTorchButtonIfSupported: true }).render(onScan);
+} else {
+  say('The scanner did not load. Check your internet and reload.', true);
+}
+</script>
+</body>
+</html>
